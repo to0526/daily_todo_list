@@ -158,6 +158,7 @@
     if (!checks[today][taskId]) delete checks[today][taskId];
     saveChecks(checks);
     renderChecklist();
+    syncNotificationDataToSW();
   }
 
   // --- タスク管理描画 ---
@@ -329,10 +330,12 @@
   });
 
   // 通知表示の共通関数（Service Worker経由を優先、フォールバックあり）
-  async function showNotification(title, body) {
+  async function showNotification(title, body, tag) {
     if (!('Notification' in window) || Notification.permission !== 'granted') {
       throw new Error('通知が許可されていません');
     }
+
+    const notificationTag = tag || 'daily-task-' + Date.now();
 
     // Service Worker経由での通知を試みる（バックグラウンドでも表示可能）
     if ('serviceWorker' in navigator) {
@@ -342,7 +345,7 @@
           body: body,
           icon: 'icon-192.png',
           badge: 'icon-192.png',
-          tag: 'daily-task-' + Date.now(),
+          tag: notificationTag,
         });
         return;
       } catch (e) {
@@ -354,6 +357,7 @@
     new Notification(title, {
       body: body,
       icon: 'icon-192.png',
+      tag: notificationTag,
     });
   }
 
@@ -386,17 +390,23 @@
         notificationTimers.push(timer);
       }
     });
+
+    // SWにデータを同期（バックグラウンド通知用）
+    syncNotificationDataToSW();
   }
 
   // 通知を発火（重複チェック付き）
   function fireNotificationIfNeeded(task) {
+    // アプリがフォアグラウンドの場合は通知しない（利用中は不要）
+    if (document.visibilityState === 'visible') return;
+
     const currentChecks = loadChecks();
     const todayChecks = currentChecks[getTodayKey()] || {};
     if (todayChecks[task.id]) return; // チェック済みならスキップ
     if (notifiedToday.has(task.id)) return; // 今日すでに通知済み
 
     notifiedToday.add(task.id);
-    showNotification('デイリータスク', `「${task.name}」をまだ完了していません`);
+    showNotification('デイリータスク', `「${task.name}」をまだ完了していません`, 'daily-task-' + task.id);
   }
 
   // 1分ごとに通知時間をチェック（setTimeoutのバックアップ）
@@ -424,7 +434,38 @@
     });
   }
 
-  // アプリがフォアグラウンドに戻ったとき通知を再スケジュール
+  // Service Workerにタスク・チェックデータを同期（バックグラウンド通知用）
+  async function syncNotificationDataToSW() {
+    if (!('caches' in window)) return;
+    try {
+      const cache = await caches.open('notification-data');
+      const data = {
+        tasks: tasks,
+        checks: checks,
+        notifiedToday: Array.from(notifiedToday),
+      };
+      await cache.put('/notification-schedule', new Response(JSON.stringify(data)));
+    } catch (e) {
+      console.log('Failed to sync notification data:', e);
+    }
+  }
+
+  // Periodic Background Sync を登録（バックグラウンド通知用）
+  async function registerPeriodicSync() {
+    if (!('serviceWorker' in navigator)) return;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if ('periodicSync' in reg) {
+        await reg.periodicSync.register('check-notifications', {
+          minInterval: 60 * 1000,
+        });
+      }
+    } catch (e) {
+      console.log('Periodic sync registration failed:', e);
+    }
+  }
+
+  // visibilitychange: バックグラウンド移行時にSWへデータ同期、フォアグラウンド復帰時に再スケジュール
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       // 日付が変わっていたらnotifiedTodayをリセット
@@ -433,7 +474,9 @@
         notifiedToday.clear();
       }
       scheduleNotifications();
-      checkNotifications();
+    } else {
+      // バックグラウンドに移行: SWにデータを同期
+      syncNotificationDataToSW();
     }
   });
 
@@ -494,11 +537,10 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.ready.then(() => {
         scheduleNotifications();
-        checkNotifications(); // 起動時にも未通知チェック
+        registerPeriodicSync();
       });
     } else {
       scheduleNotifications();
-      checkNotifications();
     }
 
     // 1分ごとに日付変更と通知チェック
