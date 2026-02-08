@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="デイリータスク">
+  <meta name="theme-color" content="#4A90D9">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <title>デイリータスク</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1 id="header-title">今日のタスク</h1>
+      <div id="header-date"></div>
+    </header>
+
+    <!-- 今日のチェックリスト画面 -->
+    <main id="view-checklist" class="view active">
+      <div id="progress-bar-container">
+        <div id="progress-bar"></div>
+        <span id="progress-text">0 / 0</span>
+      </div>
+      <ul id="checklist"></ul>
+      <div id="empty-checklist" class="empty-state">
+        <p>タスクがありません</p>
+        <p class="sub">下の「管理」タブからタスクを追加してください</p>
+      </div>
+    </main>
+
+    <!-- タスク管理画面 -->
+    <main id="view-manage" class="view">
+      <button id="btn-add-task" class="btn-primary">＋ タスクを追加</button>
+      <ul id="task-list"></ul>
+      <div id="empty-manage" class="empty-state">
+        <p>タスクがありません</p>
+        <p class="sub">上のボタンからタスクを追加してください</p>
+      </div>
+    </main>
+
+    <!-- 設定画面 -->
+    <main id="view-settings" class="view">
+      <div class="settings-section">
+        <h2>通知設定</h2>
+        <div class="setting-row">
+          <label for="notification-permission">通知の許可</label>
+          <button id="btn-notification-permission" class="btn-secondary">許可する</button>
+        </div>
+        <div id="notification-status" class="setting-info"></div>
+      </div>
+      <div class="settings-section">
+        <h2>データ管理</h2>
+        <div class="setting-row">
+          <label>チェック履歴をリセット</label>
+          <button id="btn-reset-history" class="btn-danger">リセット</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- タブバー -->
+    <nav id="tab-bar">
+      <button class="tab active" data-view="checklist">
+        <svg viewBox="0 0 24 24" width="24" height="24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/></svg>
+        <span>チェック</span>
+      </button>
+      <button class="tab" data-view="manage">
+        <svg viewBox="0 0 24 24" width="24" height="24"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>
+        <span>管理</span>
+      </button>
+      <button class="tab" data-view="settings">
+        <svg viewBox="0 0 24 24" width="24" height="24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1115.6 12 3.611 3.611 0 0112 15.6z"/></svg>
+        <span>設定</span>
+      </button>
+    </nav>
+
+    <!-- タスク追加/編集モーダル -->
+    <div id="modal-overlay" class="modal-overlay hidden">
+      <div class="modal">
+        <h2 id="modal-title">タスクを追加</h2>
+        <form id="task-form">
+          <div class="form-group">
+            <label for="task-name">タスク名</label>
+            <input type="text" id="task-name" placeholder="例: 筋トレ" required maxlength="50">
+          </div>
+          <div class="form-group">
+            <label for="task-notification-time">通知時間（任意）</label>
+            <input type="time" id="task-notification-time">
+          </div>
+          <div class="form-actions">
+            <button type="button" id="btn-cancel" class="btn-secondary">キャンセル</button>
+            <button type="submit" class="btn-primary">保存</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
