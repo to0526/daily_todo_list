@@ -72,6 +72,8 @@
   const btnCancel = $('#btn-cancel');
   const btnNotificationPermission = $('#btn-notification-permission');
   const notificationStatus = $('#notification-status');
+  const btnTestNotification = $('#btn-test-notification');
+  const testNotificationStatus = $('#test-notification-status');
   const btnResetHistory = $('#btn-reset-history');
   const tabBar = $('#tab-bar');
 
@@ -80,6 +82,7 @@
   let checks = loadChecks();
   let editingTaskId = null;
   let notificationTimers = [];
+  let notifiedToday = new Set(); // 今日すでに通知済みのタスクIDを追跡
 
   // --- タブ切り替え ---
   const views = { checklist: viewChecklist, manage: viewManage, settings: viewSettings };
@@ -281,7 +284,8 @@
     if (!('Notification' in window)) {
       btnNotificationPermission.textContent = '非対応';
       btnNotificationPermission.disabled = true;
-      notificationStatus.textContent = 'このブラウザは通知に対応していません。';
+      btnTestNotification.disabled = true;
+      notificationStatus.textContent = 'このブラウザは通知に対応していません。iPhoneの場合はホーム画面に追加してからお試しください。';
       return;
     }
 
@@ -289,14 +293,17 @@
     if (perm === 'granted') {
       btnNotificationPermission.textContent = '許可済み';
       btnNotificationPermission.disabled = true;
+      btnTestNotification.disabled = false;
       notificationStatus.textContent = '通知は有効です。各タスクに通知時間を設定してください。';
     } else if (perm === 'denied') {
       btnNotificationPermission.textContent = 'ブロック中';
       btnNotificationPermission.disabled = true;
+      btnTestNotification.disabled = true;
       notificationStatus.textContent = 'ブラウザの設定から通知を許可してください。';
     } else {
       btnNotificationPermission.textContent = '許可する';
       btnNotificationPermission.disabled = false;
+      btnTestNotification.disabled = true;
       notificationStatus.textContent = 'タスクの時間に通知を受け取るには許可が必要です。';
     }
   }
@@ -309,6 +316,46 @@
       scheduleNotifications();
     }
   });
+
+  // テスト通知
+  btnTestNotification.addEventListener('click', async () => {
+    testNotificationStatus.textContent = '通知を送信中...';
+    try {
+      await showNotification('デイリータスク', 'テスト通知です。通知は正常に動作しています！');
+      testNotificationStatus.textContent = '通知を送信しました。表示されない場合はiOSの設定 > 通知を確認してください。';
+    } catch (e) {
+      testNotificationStatus.textContent = 'エラー: ' + e.message;
+    }
+  });
+
+  // 通知表示の共通関数（Service Worker経由を優先、フォールバックあり）
+  async function showNotification(title, body) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') {
+      throw new Error('通知が許可されていません');
+    }
+
+    // Service Worker経由での通知を試みる（バックグラウンドでも表示可能）
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        await reg.showNotification(title, {
+          body: body,
+          icon: 'icon-192.png',
+          badge: 'icon-192.png',
+          tag: 'daily-task-' + Date.now(),
+        });
+        return;
+      } catch (e) {
+        console.log('SW notification failed, falling back:', e);
+      }
+    }
+
+    // フォールバック: 直接Notification APIを使用
+    new Notification(title, {
+      body: body,
+      icon: 'icon-192.png',
+    });
+  }
 
   function scheduleNotifications() {
     // 既存タイマーをクリア
@@ -330,31 +377,65 @@
       target.setHours(h, m, 0, 0);
 
       const diff = target.getTime() - now.getTime();
-      if (diff <= 0) return; // 過去の時間
 
-      const timer = setTimeout(() => {
-        // 通知時点でもチェックされていなければ通知
-        const currentChecks = loadChecks();
-        const currentTodayChecks = currentChecks[getTodayKey()] || {};
-        if (currentTodayChecks[task.id]) return;
-
-        if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-          navigator.serviceWorker.controller.postMessage({
-            type: 'SHOW_NOTIFICATION',
-            title: 'デイリータスク',
-            body: `「${task.name}」をまだ完了していません`,
-          });
-        } else {
-          new Notification('デイリータスク', {
-            body: `「${task.name}」をまだ完了していません`,
-            icon: 'icon-192.png',
-          });
-        }
-      }, diff);
-
-      notificationTimers.push(timer);
+      if (diff > 0) {
+        // 未来の通知: setTimeoutでスケジュール
+        const timer = setTimeout(() => {
+          fireNotificationIfNeeded(task);
+        }, diff);
+        notificationTimers.push(timer);
+      }
     });
   }
+
+  // 通知を発火（重複チェック付き）
+  function fireNotificationIfNeeded(task) {
+    const currentChecks = loadChecks();
+    const todayChecks = currentChecks[getTodayKey()] || {};
+    if (todayChecks[task.id]) return; // チェック済みならスキップ
+    if (notifiedToday.has(task.id)) return; // 今日すでに通知済み
+
+    notifiedToday.add(task.id);
+    showNotification('デイリータスク', `「${task.name}」をまだ完了していません`);
+  }
+
+  // 1分ごとに通知時間をチェック（setTimeoutのバックアップ）
+  function checkNotifications() {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+    const now = new Date();
+    const nowH = now.getHours();
+    const nowM = now.getMinutes();
+    const today = getTodayKey();
+    const todayChecks = checks[today] || {};
+
+    tasks.forEach((task) => {
+      if (!task.notificationTime) return;
+      if (todayChecks[task.id]) return;
+
+      const [h, m] = task.notificationTime.split(':').map(Number);
+
+      // 通知時間を過ぎている（現在時刻が通知時間以降、かつ通知時間から30分以内）
+      const taskMinutes = h * 60 + m;
+      const nowMinutes = nowH * 60 + nowM;
+      if (nowMinutes >= taskMinutes && nowMinutes <= taskMinutes + 30) {
+        fireNotificationIfNeeded(task);
+      }
+    });
+  }
+
+  // アプリがフォアグラウンドに戻ったとき通知を再スケジュール
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      // 日付が変わっていたらnotifiedTodayをリセット
+      const current = getTodayKey();
+      if (current !== lastDateKey) {
+        notifiedToday.clear();
+      }
+      scheduleNotifications();
+      checkNotifications();
+    }
+  });
 
   // --- 履歴リセット ---
   btnResetHistory.addEventListener('click', () => {
@@ -384,6 +465,7 @@
     const current = getTodayKey();
     if (current !== lastDateKey) {
       lastDateKey = current;
+      notifiedToday.clear(); // 日付変更時に通知済みセットをリセット
       updateDate();
       renderChecklist();
       scheduleNotifications();
@@ -406,11 +488,24 @@
     updateDate();
     renderAll();
     updateNotificationUI();
-    scheduleNotifications();
     registerSW();
 
+    // SW登録完了後に通知をスケジュール（SWの準備を待つ）
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready.then(() => {
+        scheduleNotifications();
+        checkNotifications(); // 起動時にも未通知チェック
+      });
+    } else {
+      scheduleNotifications();
+      checkNotifications();
+    }
+
     // 1分ごとに日付変更と通知チェック
-    setInterval(checkDateChange, 60000);
+    setInterval(() => {
+      checkDateChange();
+      checkNotifications();
+    }, 60000);
   }
 
   init();
